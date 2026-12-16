@@ -1,0 +1,24 @@
+diff --git a/src/xw_runtime/snapshot/render_hud.c b/src/xw_runtime/snapshot/render_hud.c
+index 30af66c..5cee1f0 100644
+--- a/src/xw_runtime/snapshot/render_hud.c
++++ b/src/xw_runtime/snapshot/render_hud.c
+@@ -221,9 +221,16 @@ void XwHud_Present(XwRenderSnapshot* out, XwRenderSurface surface, bool flip) {
+ 	Export(out, &owners[surface]);
+ 	if (surface == XW_RENDER_SURFACE_BACK) {
+ 		if (flip) {
+-			XwHudState swap = owners[XW_RENDER_SURFACE_FRONT];
+-			owners[XW_RENDER_SURFACE_FRONT] = owners[surface];
+-			owners[surface] = swap;
++			/* Swap in small pieces: an XwHudState is over 200 KB, too much for a stack of a small device. */
++			uint8_t* x = (uint8_t*)&owners[XW_RENDER_SURFACE_FRONT];
++			uint8_t* y = (uint8_t*)&owners[surface];
++			uint8_t tmp[256];
++			for (size_t done = 0; done < sizeof(XwHudState); done += sizeof tmp) {
++				size_t n = sizeof(XwHudState) - done < sizeof tmp ? sizeof(XwHudState) - done : sizeof tmp;
++				memcpy(tmp, x + done, n);
++				memcpy(x + done, y + done, n);
++				memcpy(y + done, tmp, n);
++			}
+ 		} else
+ 			XwHud_CopyState(&owners[XW_RENDER_SURFACE_FRONT], &owners[surface]);
+ 	}

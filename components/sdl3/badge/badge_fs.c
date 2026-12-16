@@ -9,6 +9,9 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 /* "a/./b/." -> "a/b", "a//b" -> "a/b"; "/" stays "/" */
 static void badge_clean_path(const char *in, char *out, size_t size) {
@@ -56,9 +59,18 @@ bool SDL_SYS_RemovePath(const char *path) {
 	CLEAN(p, path);
 	return SDL_SYS_RemovePath_posix(p);
 }
+/* POSIX rename() replaces an existing file; ESP-IDF's FAT layer refuses (FR_EXIST). OpenXW saves pilots and settings
+ * as "write name.tmp, rename over name", so without this only the first save of a file ever worked. */
 bool SDL_SYS_RenamePath(const char *oldpath, const char *newpath) {
 	CLEAN(a, oldpath);
 	CLEAN(b, newpath);
+	if (SDL_SYS_RenamePath_posix(a, b))
+		return true;
+	struct stat st;
+	if (stat(a, &st) != 0 || stat(b, &st) != 0 || S_ISDIR(st.st_mode) || strcasecmp(a, b) == 0)
+		return false;
+	if (unlink(b) != 0)
+		return SDL_SetError("Can't replace %s: %s", b, strerror(errno));
 	return SDL_SYS_RenamePath_posix(a, b);
 }
 bool SDL_SYS_CopyFile(const char *oldpath, const char *newpath) {

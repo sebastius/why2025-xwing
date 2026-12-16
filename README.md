@@ -17,7 +17,7 @@ OpenXW's `resources/` go to `/sd/xwing/resources` (badge default: AdLib soundtra
 | `components/sdl3/SDL/` | https://github.com/libsdl-org/SDL | release-3.4.22 (4efb4a0), unmodified |
 | `third_party/dbopl/` | ScummVM's copy of DOSBox's dbopl (GPL-2.0-or-later) | in this repository |
 
-After cloning, apply `patches/aeron.patch` in `openxw/aeron` and `patches/imuse.patch` in `openxw/src/imuse`
+After cloning, apply `patches/aeron.patch` in `openxw/aeron`, `patches/imuse.patch` in `openxw/src/imuse` and `patches/openxw.patch` in `openxw`
 (44.1 kHz mixer fast path; OPL3 state in internal RAM; music profiling log).
 
 ## Build
