@@ -1,0 +1,9 @@
+# Clones (see README.md for the commits) and build output: not in this repository
+/openxw/
+/components/sdl3/SDL/
+/host/third_party/
+build/
+managed_components/
+sdkconfig_why2025
+sdkconfig_tanmatsu
+sdkconfig.old

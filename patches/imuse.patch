@@ -1,0 +1,114 @@
+diff --git a/midi_fm4_opl3.c b/midi_fm4_opl3.c
+index a2ef68e..6b2f03a 100644
+--- a/midi_fm4_opl3.c
++++ b/midi_fm4_opl3.c
+@@ -1,3 +1,13 @@
++/* The OPL3 state is read for every operator of every sample: on the ESP32-P4 it must live in internal RAM, not
++ * PSRAM (large callocs go there). */
++#ifdef ESP_PLATFORM
++#include "esp_heap_caps.h"
++#include "esp_log.h"
++#define IMUSE_FAST_CALLOC(size)                                                                                   \
++	(heap_caps_calloc(1, (size), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) ?: calloc(1, (size)))
++#else
++#define IMUSE_FAST_CALLOC(size) calloc(1, (size))
++#endif
+ #include <imuse/midi_fm4_opl3.h>
+ 
+ #include "internal/fm4_driver.h"
+@@ -285,9 +295,13 @@ static void vt_render_float(ImuseMidiBackend* self, float* buffer, int frames) {
+ int imuse_fm4_opl3_backend_available(void) { return 1; }
+ 
+ ImuseMidiBackend* imuse_fm4_opl3_backend_create(void) {
+-	ImFm4Opl3Backend* backend = calloc(1, sizeof *backend);
++	ImFm4Opl3Backend* backend = IMUSE_FAST_CALLOC(sizeof *backend);
+ 	if (!backend)
+ 		return NULL;
++#ifdef ESP_PLATFORM
++	ESP_LOGW("imuse.fm4", "backend %u bytes at %p, largest internal block %u", (unsigned)sizeof *backend,
++			 (void*)backend, (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
++#endif
+ 	backend->vtable.open = vt_open;
+ 	backend->vtable.close = vt_close;
+ 	backend->vtable.release = vt_release;
+diff --git a/midi_xwing_adlib.c b/midi_xwing_adlib.c
+index ea2d6e3..3523403 100644
+--- a/midi_xwing_adlib.c
++++ b/midi_xwing_adlib.c
+@@ -1,4 +1,13 @@
+ /* Nine-voice OPL2 path recovered from DOS93 ADLIB.IMS 0x13f1e..0x14bca. */
++/* The OPL3 state is read for every operator of every sample: on the ESP32-P4 it must live in internal RAM, not
++ * PSRAM (large callocs go there). */
++#ifdef ESP_PLATFORM
++#include "esp_heap_caps.h"
++#define IMUSE_FAST_CALLOC(size)                                                                                   \
++	(heap_caps_calloc(1, (size), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) ?: calloc(1, (size)))
++#else
++#define IMUSE_FAST_CALLOC(size) calloc(1, (size))
++#endif
+ #include "internal/synth_queue.h"
+ #include <imuse/xwing.h>
+ #include <stdlib.h>
+@@ -441,7 +450,7 @@ static void adlib_render(ImuseMidiBackend* api, float* out, int frames) {
+ }
+ 
+ ImuseMidiBackend* imuse_midi_xwing_adlib_create(void) {
+-	ImAdlib* b = calloc(1, sizeof(*b));
++	ImAdlib* b = IMUSE_FAST_CALLOC(sizeof(*b));
+ 	if (!b)
+ 		return NULL;
+ 	synth_init(&b->q);
+diff --git a/mix.c b/mix.c
+index f42c75b..bcc34f0 100644
+--- a/mix.c
++++ b/mix.c
+@@ -24,6 +24,15 @@ void imuse_mix_f32(imuse_t* im, float* buf, int frames) {
+ 	ImWaveRenderer_PullSamples(im, buf, frames);
+ }
+ 
++#ifdef XW_PROFILE_AUDIO /* badge diagnosis: where the music worker spends its time */
++#include "esp_log.h"
++#include "esp_timer.h"
++static int64_t prof_midi, prof_wave, prof_total, prof_start;
++static long prof_frames;
++#define PROF_NOW() esp_timer_get_time()
++#else
++#define PROF_NOW() 0
++#endif
+ void imuse_mix_s16(imuse_t* im, int16_t* buf, int frames) {
+ 	if (!buf || frames <= 0)
+ 		return;
+@@ -41,8 +50,16 @@ void imuse_mix_s16(imuse_t* im, int16_t* buf, int frames) {
+ 
+ 		/* Float bus: GMIDI overwrites, wave adds. Identical math to
+ 		 * imuse_mix_f32 except into the local scratch. */
++		int64_t t0 = PROF_NOW();
+ 		ImMidi_RenderFloat(im, scratch, chunk);
++		int64_t t1 = PROF_NOW();
+ 		ImWaveRenderer_PullSamples(im, scratch, chunk);
++		int64_t t2 = PROF_NOW();
++#ifdef XW_PROFILE_AUDIO
++		prof_midi += t1 - t0;
++		prof_wave += t2 - t1;
++		prof_frames += chunk;
++#endif
+ 
+ 		/* Saturating cast. Wave contribution is bounded ±1 by the
+ 		 * companding LUT; the synthesized contribution can still make the sum
+@@ -61,4 +78,16 @@ void imuse_mix_s16(imuse_t* im, int16_t* buf, int frames) {
+ 
+ 		written += chunk;
+ 	}
++#ifdef XW_PROFILE_AUDIO
++	int64_t now = esp_timer_get_time();
++	if (!prof_start)
++		prof_start = now;
++	if (now - prof_start > 10000000) {
++		ESP_LOGW("imuse.prof", "%ld frames in 10 s: midi %lld ms, wave %lld ms", prof_frames,
++				 (long long)prof_midi / 1000, (long long)prof_wave / 1000);
++		prof_midi = prof_wave = 0;
++		prof_frames = 0;
++		prof_start = now;
++	}
++#endif
+ }

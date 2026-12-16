@@ -1,0 +1,23 @@
+# OpenXW, landru and iMUSE keep their large state in static arrays (the DOS game's segments, landru's task
+# stacks, the render snapshots): several MB, far more than internal RAM. Their .bss goes to PSRAM
+# (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y). After apps/tanmatsu-quake.
+[scheme:xw_extram_bss]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+# Only the code: the internal data segment must stay well below the AppFS bootloader (0x4ff28ed0), or the
+# bootloader refuses the app.
+[scheme:xw_iram_text]
+entries:
+    text -> iram0_text
+
+[mapping:xwing]
+archive: libxwing.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (xw_extram_bss)
+        aeron_badge (default)
+    # The OPL3 emulator runs ~44100 times a second on core 1 while the game's 2 MB of code on core 0 churns the
+    # shared flash cache: its code and tables go to internal RAM (after apps/why-th's opl component).
+    opl3 (xw_iram_text)

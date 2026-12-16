@@ -1,0 +1,47 @@
+diff --git a/src/audio.c b/src/audio.c
+index f7f23ff..0c2b8dd 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -12,7 +12,9 @@
+  * Device initialization/shutdown run on the control thread with producers stopped.
+  */
+ 
++#ifndef AERON_AUDIO_DEVICE_RATE
+ #define AERON_AUDIO_DEVICE_RATE 48000
++#endif
+ #define AERON_AUDIO_DEVICE_CHANNELS 2
+ #define AERON_AUDIO_MAX_CLIPS 2048
+ #define AERON_AUDIO_MAX_VOICES 96
+@@ -412,6 +414,32 @@ static void Aeron_AudioMixStream(AeronAudioStreamSlot* stream, int frames) {
+ 	int          mixed        = 0;
+ 
+ 	Aeron_AudioStreamUpdateAudibleLocked(stream, SDL_GetTicksNS());
++#ifdef AERON_AUDIO_STREAM_FAST_PATH
++	/* A 16-bit stereo stream at the device rate on a whole frame: copy, no interpolation, no double math per
++	 * sample (CPUs without a double FPU, like the ESP32-P4, spend most of the mix there). */
++	if (stream->rate == AERON_AUDIO_DEVICE_RATE && stream->bits == 16 && stream->channels == 2 &&
++		stream->read_position == floor(stream->read_position)) {
++		uint64_t       pos   = (uint64_t)stream->read_position;
++		uint64_t       avail = stream->write_frame > pos ? stream->write_frame - pos : 0;
++		int            n     = avail < (uint64_t)frames ? (int)avail : frames;
++		const int16_t* pcm   = (const int16_t*)stream->pcm;
++		const float    gain  = stream->gain;
++		size_t         index = (size_t)(pos % stream->capacity_frames);
++		for (int i = 0; i < n; ++i) {
++			g_audio.mix[i * 2] += (float)pcm[index * 2] * gain;
++			g_audio.mix[i * 2 + 1] += (float)pcm[index * 2 + 1] * gain;
++			if (++index == stream->capacity_frames)
++				index = 0;
++		}
++		stream->read_position = (double)(pos + (uint64_t)n);
++		stream->submitted_frames += (double)n;
++		if (n < frames)
++			++stream->underruns;
++		if (n > 0)
++			SDL_BroadcastCondition(g_audio.stream_space_available);
++		return;
++	}
++#endif
+ 	for (int i = 0; i < frames; ++i) {
+ 		uint64_t i0;
+ 		uint64_t i1;
