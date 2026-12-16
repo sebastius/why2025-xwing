@@ -315,6 +315,72 @@ static SDL_Scancode scancode_to_sdl(uint32_t sc) {
 	}
 }
 
+/* ---------------------------------------------------------------- the keys as a gamepad
+ * OpenXW steers only with a mouse or a gamepad, so the badge offers a virtual gamepad: the arrow keys move its left
+ * stick (yaw and pitch, the stick going over in a quarter of a second, like a joystick pushed by hand; up = stick
+ * forward = nose down, as in a flight sim), Ctrl is its south button (fire). The keys still go to the keyboard too. */
+static SDL_Joystick* pad;
+static bool pad_up, pad_down, pad_left, pad_right, pad_fire, pad_fire_sent;
+static float pad_x, pad_y;
+static Uint64 pad_last;
+
+static void pad_attach(void) {
+	if (pad || !SDL_WasInit(SDL_INIT_JOYSTICK))
+		return;
+	SDL_VirtualJoystickDesc d;
+	SDL_INIT_INTERFACE(&d);
+	d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+	d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+	d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+	d.axis_mask = (1u << SDL_GAMEPAD_AXIS_LEFTX) | (1u << SDL_GAMEPAD_AXIS_LEFTY);
+	d.button_mask = 1u << SDL_GAMEPAD_BUTTON_SOUTH;
+	d.name = "Badge keys";
+	SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+	if (id)
+		pad = SDL_OpenJoystick(id);
+	if (!pad)
+		SDL_Log("badge: no virtual gamepad: %s", SDL_GetError());
+}
+
+static bool pad_key(SDL_Scancode s, bool down) {
+	switch (s) {
+		case SDL_SCANCODE_UP: pad_up = down; return true;
+		case SDL_SCANCODE_DOWN: pad_down = down; return true;
+		case SDL_SCANCODE_LEFT: pad_left = down; return true;
+		case SDL_SCANCODE_RIGHT: pad_right = down; return true;
+		case SDL_SCANCODE_LCTRL:
+		case SDL_SCANCODE_RCTRL: pad_fire = down; return true;
+		default: return false;
+	}
+}
+
+static float pad_move(float now, float target, float step) {
+	if (now < target)
+		return now + step > target ? target : now + step;
+	return now - step < target ? target : now - step;
+}
+
+static void pad_update(void) {
+	pad_attach();
+	if (!pad)
+		return;
+	Uint64 t = SDL_GetTicks();
+	float step = pad_last ? (float)(t - pad_last) / 250.0f : 1.0f; /* full travel in 250 ms */
+	pad_last = t;
+	float tx = (float)pad_right - (float)pad_left, ty = (float)pad_down - (float)pad_up;
+	float nx = pad_move(pad_x, tx, step), ny = pad_move(pad_y, ty, step);
+	if (nx != pad_x)
+		SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTX, (Sint16)(nx * 32767.0f));
+	if (ny != pad_y)
+		SDL_SetJoystickVirtualAxis(pad, SDL_GAMEPAD_AXIS_LEFTY, (Sint16)(ny * 32767.0f));
+	pad_x = nx;
+	pad_y = ny;
+	if (pad_fire != pad_fire_sent) {
+		SDL_SetJoystickVirtualButton(pad, SDL_GAMEPAD_BUTTON_SOUTH, pad_fire);
+		pad_fire_sent = pad_fire;
+	}
+}
+
 static void translate(const bsp_input_event_t* ev) {
 	switch (ev->type) {
 		case INPUT_EVENT_TYPE_SCANCODE: {
@@ -330,6 +396,7 @@ static void translate(const bsp_input_event_t* ev) {
 				return;
 			}
 			SDL_Scancode s = scancode_to_sdl(code);
+			pad_key(s, !release);
 			if (s != SDL_SCANCODE_UNKNOWN)
 				SDL_SendKeyboardKey(SDL_GetTicksNS(), SDL_DEFAULT_KEYBOARD_ID, (int)code, s, !release);
 			return;
@@ -368,6 +435,7 @@ bool AeronBadge_PollEvent(SDL_Event* event) {
 		while (xQueueReceive(input_queue, &ev, 0) == pdTRUE)
 			translate(&ev);
 	}
+	pad_update();
 	return SDL_PollEvent(event);
 }
 
